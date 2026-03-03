@@ -106,9 +106,10 @@ export const generateSectionIllustration = async (name: string, sectionType: str
     default: visualTheme = "Archival imagery.";
   }
 
+  const safeContext = context ? context.substring(0, 150) : "";
   const prompt = `A highly detailed historical illustration for the name '${name}'. 
 Subject: ${visualTheme} 
-Context from research: ${context.substring(0, 150)}. 
+Context from research: ${safeContext}. 
 Style: Classic archival ink sketch or muted atmospheric oil painting on parchment. Elegant and professional. No text in image.`;
 
   const response = await ai.models.generateContent({
@@ -138,30 +139,65 @@ Style: Classic archival ink sketch or muted atmospheric oil painting on parchmen
 };
 
 export const generateNarration = async (text: string): Promise<string> => {
+  if (!text || text.trim() === "") {
+    return "";
+  }
+
   const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
   
-  // Clean text and truncate to avoid TTS model limits and internal errors
+  // Clean text and split into chunks to avoid TTS model limits and internal errors
   const cleanText = text.replace(/[\u{1F600}-\u{1F64F}\u{1F300}-\u{1F5FF}\u{1F680}-\u{1F6FF}\u{1F700}-\u{1F77F}\u{1F780}-\u{1F7FF}\u{1F800}-\u{1F8FF}\u{1F900}-\u{1F9FF}\u{1FA00}-\u{1FA6F}\u{1FA70}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/gu, '');
-  const safeText = cleanText.length > 1500 ? cleanText.substring(0, 1500) + "..." : cleanText;
   
-  const response = await ai.models.generateContent({
-    model: "gemini-2.5-flash-preview-tts",
-    contents: [{ parts: [{ text: `Say in a professional, slightly academic, but warm and engaging voice: ${safeText}` }] }],
-    config: {
-      responseModalities: [Modality.AUDIO],
-      speechConfig: {
-        voiceConfig: {
-          prebuiltVoiceConfig: { voiceName: 'Charon' },
-        },
-      },
-    },
-  });
+  const chunks: string[] = [];
+  let currentChunk = "";
+  const sentences = cleanText.split(/(?<=[.!?])\s+/);
+  
+  for (const sentence of sentences) {
+    if (currentChunk.length + sentence.length > 400) {
+      if (currentChunk) {
+        chunks.push(currentChunk.trim());
+        currentChunk = sentence;
+      } else {
+        chunks.push(sentence.substring(0, 400));
+        currentChunk = sentence.substring(400);
+      }
+    } else {
+      currentChunk += (currentChunk ? " " : "") + sentence;
+    }
+  }
+  if (currentChunk) chunks.push(currentChunk.trim());
 
-  const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-  if (base64Audio) {
+  let allRawData = '';
+
+  for (const chunk of chunks) {
+    if (!chunk) continue;
+    try {
+      const response = await ai.models.generateContent({
+        model: "gemini-2.5-flash-preview-tts",
+        contents: [{ parts: [{ text: `Say in a professional, slightly academic, but warm and engaging voice: ${chunk}` }] }],
+        config: {
+          responseModalities: [Modality.AUDIO],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: 'Charon' },
+            },
+          },
+        },
+      });
+
+      const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+      if (base64Audio) {
+        allRawData += atob(base64Audio);
+      }
+    } catch (err) {
+      console.error("Error generating audio chunk:", err);
+    }
+  }
+
+  if (allRawData.length > 0) {
     // Gemini TTS returns raw PCM 24000Hz 16-bit mono. 
     // We need to add a WAV header so browsers can play it via <audio> tag.
-    const rawData = atob(base64Audio);
+    const rawData = allRawData;
     const numSamples = rawData.length / 2;
     const sampleRate = 24000;
     const bitsPerSample = 16;

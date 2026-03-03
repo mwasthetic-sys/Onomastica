@@ -18,6 +18,7 @@ const ReportDisplay: React.FC<Props> = ({ report }) => {
   const [isMuted, setIsMuted] = useState(false);
   
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const currentPlayingUrlRef = useRef<string | null>(null);
 
   const sections: SectionKey[] = ['etymology', 'geography', 'social', 'variability'];
 
@@ -48,14 +49,6 @@ const ReportDisplay: React.FC<Props> = ({ report }) => {
     }
   };
 
-  const playNarration = (audioUrl?: string) => {
-    if (!audioUrl || isMuted) return;
-    if (audioRef.current) {
-      audioRef.current.src = audioUrl;
-      audioRef.current.play().catch(console.error);
-    }
-  };
-
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!fullscreenTab) return;
@@ -76,16 +69,36 @@ const ReportDisplay: React.FC<Props> = ({ report }) => {
            report.variabilityAudioUrl;
   };
 
+  const audioUrl = getCurrentAudioUrl();
+
   useEffect(() => {
     if (fullscreenTab) {
-      const audioUrl = getCurrentAudioUrl();
-      playNarration(audioUrl);
+      if (audioUrl && currentPlayingUrlRef.current !== audioUrl) {
+        currentPlayingUrlRef.current = audioUrl;
+        if (audioRef.current) {
+          audioRef.current.src = audioUrl;
+          if (!isMuted) {
+            audioRef.current.play().catch(console.error);
+          }
+        }
+      }
     } else {
       if (audioRef.current) {
         audioRef.current.pause();
+        currentPlayingUrlRef.current = null;
       }
     }
-  }, [fullscreenTab, report]);
+  }, [fullscreenTab, audioUrl]);
+
+  useEffect(() => {
+    if (audioRef.current) {
+      if (isMuted) {
+        audioRef.current.pause();
+      } else if (currentPlayingUrlRef.current && audioRef.current.paused) {
+        audioRef.current.play().catch(console.error);
+      }
+    }
+  }, [isMuted]);
 
   const navigateFullscreen = (direction: 'next' | 'prev') => {
     if (!fullscreenTab) return;
